@@ -58,6 +58,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -75,6 +76,7 @@
 #define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
+static char product_model[PROP_VALUE_MAX];
 /* The remote's four preset app buttons, 1 to 4 (Amazon's own key codes: the same on every remote seen so
  * far, though what's printed on them differs: 4K Max: Prime Video, Netflix, APPS, Amazon Music; Cube
  * remotes: Prime Video, Netflix, YouTube, Disney+; numbered left to right, top to bottom). Each opens
@@ -579,6 +581,12 @@ static int is_virtual(int fd) {
     return !strcmp(phys, VIRT_PHYS) || !strcmp(phys, OTHER_VIRT_PHYS);
 }
 
+static int is_unusable_ir_receiver(const char *model, const char *name) {
+    // On this Fire TV, taking the built-in IR receiver can stall the helper
+    // before it can rescan for the Bluetooth remote.
+    return !strcmp(model, "AFTBOXE1") && !strcmp(name, "MStar Smart TV IR Receiver");
+}
+
 static int score(int fd, const char *name, struct input_id *id) {
     memset(id, 0, sizeof *id); ioctl(fd, EVIOCGID, id);
     struct rp_dev d; memset(&d, 0, sizeof d);
@@ -685,7 +693,7 @@ static void scan(void) {
         if (fd < 0) continue;
         char name[128]; memset(name, 0, sizeof name);
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
-        if (is_virtual(fd)) { close(fd); continue; }
+        if (is_unusable_ir_receiver(product_model, name) || is_virtual(fd)) { close(fd); continue; }
         if (sl < sizeof seen - 2) sl += snprintf(seen + sl, sizeof seen - sl, "%s%s", sl ? "|" : "", name[0] ? name : "?");
         if (sl >= sizeof seen) sl = sizeof seen - 1;
         struct input_id id;
@@ -993,6 +1001,7 @@ static void finish(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "selftest")) return selftest();
+    __system_property_get("ro.product.model", product_model);
     signal(SIGPIPE, SIG_IGN); signal(SIGHUP, SIG_IGN);
     signal(SIGTERM, on_term); signal(SIGINT, on_term);
     double up = uptime_s();
