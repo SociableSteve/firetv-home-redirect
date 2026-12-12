@@ -76,6 +76,7 @@
 #define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
+#define IR_QUIRK_MODEL "AFTBOXE1"
 static char product_model[PROP_VALUE_MAX];
 /* The remote's four preset app buttons, 1 to 4 (Amazon's own key codes: the same on every remote seen so
  * far, though what's printed on them differs: 4K Max: Prime Video, Netflix, APPS, Amazon Music; Cube
@@ -525,6 +526,13 @@ static int make_wake(void) {
     return fd;
 }
 
+static void init_wake_device(void) {
+    static int attempted;
+    if (attempted) return;
+    attempted = 1;
+    wfd = make_wake();
+}
+
 static void wake_tv(int cp) {
     if (wfd < 0) {                                  /* no wake device: try the remote's uhid copy */
         if (cp >= 0 && cp < ncopy && copies[cp].uhid && copies[cp].fd >= 0) uhid_wake(copies[cp].fd);
@@ -584,7 +592,7 @@ static int is_virtual(int fd) {
 static int is_unusable_ir_receiver(const char *model, const char *name) {
     // On this Fire TV, taking the built-in IR receiver can stall the helper
     // before it can rescan for the Bluetooth remote.
-    return !strcmp(model, "AFTBOXE1") && !strcmp(name, "MStar Smart TV IR Receiver");
+    return !strcmp(model, IR_QUIRK_MODEL) && !strcmp(name, "MStar Smart TV IR Receiver");
 }
 
 static int score(int fd, const char *name, struct input_id *id) {
@@ -667,6 +675,7 @@ static void hold(int fd, int s, const char *path, const char *name, const struct
     snprintf(r->name, sizeof r->name, "%s", name);
     alog("remote at %s \"%s\" (match %d)", path, name, s);
     r->copy = copy_for(fd, name, id);
+    init_wake_device();
     nrem++;
 }
 
@@ -1018,7 +1027,8 @@ int main(int argc, char **argv) {
     alog("starting, pid %d, %.1f s after boot", getpid(), up);
     can_check = check_works();
     if (!can_check) alog("this TV doesn't say who is connecting: updates through the app are off");
-    wfd = make_wake();
+    // Let Fire OS discover the physical remote before adding a wake device on this TV.
+    if (strcmp(product_model, IR_QUIRK_MODEL)) init_wake_device();
     ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ino >= 0 && inotify_add_watch(ino, "/dev/input", IN_CREATE | IN_ATTRIB) < 0) { close(ino); ino = -1; }
 
